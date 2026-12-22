@@ -1,233 +1,175 @@
 ---
 title: Installation
-description: Production deployment of SilentPulse with Helm on Kubernetes.
+description: Production install of SilentPulse with Helm on Kubernetes.
 ---
 
 # Installation
 
-This guide covers production deployment of SilentPulse on Kubernetes using Helm.
+SilentPulse is installed in production with the Helm chart. The chart runs
+every service in production mode: a service refuses to start, and logs what is
+missing, when a required secret is absent or its database role would bypass
+tenant isolation. The chart has no default credentials.
 
-For a quick local evaluation with Docker Compose, see [Quick Start](/getting-started/quick-start/).
+For a local look at the UI, see the [Quick Start](quick-start.md) (Docker
+Compose, evaluation only).
 
 ## Prerequisites
 
-- Kubernetes 1.25+
-- Helm 3.10+
-- `kubectl` configured for your cluster
-- 2 CPU cores and 2 GB RAM available (minimum)
+- Kubernetes 1.28+ and `kubectl`
+- Helm 3.14+
+- An ingress controller (the chart assumes `nginx`; set `ingress.className`)
+- A default StorageClass for PostgreSQL, Redis and the backup volume
+- About 2 CPU and 3 GB of memory for the services, plus the bundled database
+- Optional: the Prometheus Operator (kube-prometheus-stack) for the alerts on
+  SilentPulse itself
 
-## 1. Add the Helm Repository
+The chart is published as an OCI artifact:
 
-```bash
-helm repo add silentpulse https://charts.silentpulse.io
-helm repo update
+```
+oci://ghcr.io/silentpulse-io/charts/silentpulse
 ```
 
-Or install directly from the deploy repository:
+The same chart is in this repository under `deploy/helm/silentpulse`, and the
+images are `ghcr.io/silentpulse-io/silentpulse-*`, tagged with the release
+version.
+
+## 1. Generate the secrets
 
 ```bash
-git clone https://github.com/silentpulse-io/deploy.git
-cd deploy
-```
-
-## 2. Configure Values
-
-Create a `values-override.yaml` with your settings:
-
-```yaml
+cat > silentpulse-values.yaml <<EOF
 postgresql:
-  password: ""      # REQUIRED — openssl rand -hex 16
-
+  password: $(openssl rand -hex 16)
+  appPassword: $(openssl rand -hex 16)
+  systemPassword: $(openssl rand -hex 16)
 redis:
-  password: ""      # Recommended — openssl rand -hex 16
-
+  password: $(openssl rand -hex 16)
 auth:
-  jwtSecret: ""     # REQUIRED (min 32 chars) — openssl rand -hex 32
-  encryptionKey: "" # REQUIRED — openssl rand -hex 32
-  healthAPIKey: ""  # Recommended — openssl rand -hex 32
-
+  jwtSecret: $(openssl rand -hex 32)
+  encryptionKey: $(openssl rand -hex 32)
+  hkdfSalt: $(openssl rand -hex 16)
+  bootstrapAdminPassword: $(openssl rand -hex 16)
+webhook:
+  signingSecret: $(openssl rand -hex 32)
 ingress:
   host: silentpulse.example.com
-```
-
-:::caution
-Never commit secrets to version control. Use `--set` flags, sealed secrets, or a secrets manager in production.
-:::
-
-## 3. Install
-
-```bash
-# From Helm repo
-helm install silentpulse silentpulse/silentpulse \
-  -n silentpulse --create-namespace \
-  -f values-override.yaml
-
-# Or from local chart
-helm install silentpulse deploy/helm/silentpulse \
-  -n silentpulse --create-namespace \
-  -f values-override.yaml
-```
-
-## 4. Verify
-
-```bash
-kubectl -n silentpulse get pods
-```
-
-All pods should reach `Running` within 2–3 minutes:
-
-```
-NAME                          READY   STATUS    RESTARTS
-silentpulse-api-xxx           1/1     Running   0
-silentpulse-frontend-xxx      1/1     Running   0
-silentpulse-cmdb-sync-xxx     1/1     Running   0
-silentpulse-health-xxx        1/1     Running   0
-silentpulse-notifications-xxx 1/1     Running   0
-silentpulse-reporting-xxx     1/1     Running   0
-silentpulse-operator-xxx      1/1     Running   0
-silentpulse-postgres-0        1/1     Running   0
-silentpulse-redis-0           1/1     Running   0
-```
-
-## 5. Access the Dashboard
-
-If ingress is enabled, open `https://silentpulse.example.com` in your browser.
-
-For port-forwarding without ingress:
-
-```bash
-kubectl -n silentpulse port-forward svc/silentpulse-frontend 3000:3000
-```
-
-Default credentials:
-- **Email:** `admin@silentpulse.local`
-- **Password:** `admin123`
-
-:::danger
-Change the default admin password immediately after first login.
-:::
-
----
-
-## Configuration Reference
-
-### Infrastructure
-
-| Value | Description | Default |
-|-------|-------------|---------|
-| `postgresql.enabled` | Deploy PostgreSQL StatefulSet | `true` |
-| `postgresql.image` | PostgreSQL + AGE image | `apache/age:release_PG16_1.6.0` |
-| `postgresql.storage` | PVC size | `5Gi` |
-| `postgresql.password` | Database password | (required) |
-| `redis.enabled` | Deploy Redis StatefulSet | `true` |
-| `redis.image` | Redis image | `redis:7-alpine` |
-| `redis.storage` | PVC size | `1Gi` |
-| `redis.password` | Redis password | (recommended) |
-
-If you use an external PostgreSQL or Redis, set `enabled: false` and configure the connection in service environment variables.
-
-### Services
-
-| Value | Description | Default |
-|-------|-------------|---------|
-| `api.replicas` | API server replicas | `1` |
-| `api.port` | API port | `8080` |
-| `frontend.replicas` | Frontend replicas | `1` |
-| `frontend.port` | Frontend port | `3000` |
-| `cmdbSync.replicas` | CMDB Sync replicas | `1` |
-| `health.replicas` | Health monitor replicas | `1` |
-| `notifications.replicas` | Notification dispatcher replicas | `1` |
-| `notifications.pollInterval` | Alert poll interval | `30s` |
-| `reporting.replicas` | Reporting service replicas | `1` |
-| `operator.replicas` | Operator replicas | `1` |
-
-### Authentication
-
-| Value | Description | Default |
-|-------|-------------|---------|
-| `auth.jwtSecret` | JWT signing secret (min 32 chars) | (required) |
-| `auth.jwtExpiry` | Token expiry duration | `24h` |
-| `auth.encryptionKey` | Per-tenant encryption key | (required) |
-| `auth.healthAPIKey` | External health metrics API key | (optional) |
-
-### Ingress
-
-| Value | Description | Default |
-|-------|-------------|---------|
-| `ingress.enabled` | Enable Ingress resource | `true` |
-| `ingress.className` | Ingress class | `nginx` |
-| `ingress.host` | Hostname | `silentpulse.local` |
-
-For TLS, add annotations for your cert-manager or load balancer:
-
-```yaml
-ingress:
-  host: silentpulse.example.com
-  annotations:
-    cert-manager.io/cluster-issuer: letsencrypt-prod
-```
-
-### Optional Components
-
-#### MCP Server
-
-Exposes SilentPulse data to AI agents and LLMs via the Model Context Protocol.
-
-```yaml
-mcp:
-  enabled: true
-```
-
-Accessible at port `8090`. See [MCP documentation](https://modelcontextprotocol.io/) for client configuration.
-
-#### Data Retention Job
-
-Automated cleanup of old alerts and observation data.
-
-```yaml
-retentionJob:
-  enabled: true
-  schedule: "0 3 * * *"  # Daily at 03:00 UTC
-  coldStorage:
+  tls:
     enabled: true
-    endpoint: "https://s3.amazonaws.com"
-    bucket: "silentpulse-archive"
-    region: "eu-central-1"
+    secretName: silentpulse-tls   # an existing TLS Secret, or use certManager
+EOF
 ```
 
-### Licensing
+This file holds every secret of the install: store it like one, and keep it.
+You need the same values, especially `auth.encryptionKey`, for every upgrade.
+Losing `encryptionKey` makes the stored integration credentials unreadable.
+
+`postgresql.appPassword` and `postgresql.systemPassword` are the passwords of
+the two roles the services connect as. Row-level security isolates tenants only
+for these roles; the schema owner bypasses it.
+
+### Keeping secrets out of Helm values
+
+To manage the secrets in External Secrets, Sealed Secrets or Vault instead,
+create two Secrets in the namespace before installing and reference them:
 
 ```yaml
-license:
-  key: "sp_lic_xxxxxxxx"
+global:
+  createNamespace: false
+existingSecret: silentpulse-secrets
+existingFlowSecret: silentpulse-flow-secret
 ```
 
-Without a license key, SilentPulse runs in community mode with core features. Enterprise features (AI Assistant, Behavioral Analytics) require a valid license.
+`silentpulse-secrets` holds `POSTGRES_PASSWORD`, `POSTGRES_APP_PASSWORD`,
+`POSTGRES_SYSTEM_PASSWORD`, `REDIS_PASSWORD`, `JWT_SECRET`, `ENCRYPTION_KEY`,
+`HKDF_SALT`, `WEBHOOK_SIGNING_SECRET` and optionally `BOOTSTRAP_ADMIN_PASSWORD`.
+`silentpulse-flow-secret` holds only `POSTGRES_APP_PASSWORD`,
+`POSTGRES_SYSTEM_PASSWORD`, `REDIS_PASSWORD`, `ENCRYPTION_KEY` and `HKDF_SALT`
+(same values): it goes to the worker and scheduler pods, which parse data from
+your systems and do not get the other secrets. The install fails if a key is
+missing or the flow Secret holds anything else.
 
-### Connector Hub
+## 2. Install
 
-```yaml
-connectorHub:
-  url: "https://hub.silentpulse.io"
+```bash
+helm install silentpulse oci://ghcr.io/silentpulse-io/charts/silentpulse \
+  --version <VERSION> -n silentpulse --create-namespace \
+  -f silentpulse-values.yaml --wait --timeout 10m
 ```
 
-For air-gapped environments, point to your internal Hub instance. See [Connector Hub](/integrations/connectors/) for self-hosting instructions.
+The first start of the API creates the database schema, which takes a minute or
+two.
 
----
+## 3. Verify
+
+```bash
+kubectl get pods -n silentpulse
+kubectl logs -n silentpulse deploy/silentpulse-api | grep -E 'migrations\]|tenant-isolation'
+```
+
+All pods are `Running`, and the API log shows:
+
+```
+[migrations] schema at version <N> (dirty=false)
+[tenant-isolation] OK: connected as "silentpulse_app", RLS enforced on all <N> tenant tables.
+```
+
+A `WARNING` on the tenant-isolation line means tenants are not isolated: fix it
+before adding users.
+
+## 4. Log in
+
+Open `https://silentpulse.example.com/ui` and log in as
+`admin@silentpulse.local` (or `auth.bootstrapAdminEmail`) with
+`auth.bootstrapAdminPassword`. There is no default password: without that value
+no admin account is created.
+
+The UI calls the API on its own host under `/api`; the ingress routes `/api`
+to the API and `/ui` to the frontend. To try it without DNS, port-forward the
+ingress controller, set `ingress.host: localhost`, and open
+`http://localhost:8080/ui`:
+
+```bash
+kubectl port-forward -n ingress-nginx svc/ingress-nginx-controller 8080:80
+```
+
+## Common options
+
+| Need | Values |
+|---|---|
+| External PostgreSQL (with Apache AGE) | `postgresql.enabled=false`, `externalDatabase.*`; the owner must be named `silentpulse` and needs `CREATEROLE` and `BYPASSRLS`. Use `sslmode: verify-full` |
+| External Redis | `redis.enabled=false`, `externalRedis.*`; configure `maxmemory-policy noeviction` |
+| TLS with cert-manager | `ingress.tls.enabled=true`, `ingress.tls.certManager.enabled=true`, `ingress.tls.certManager.issuerRef` |
+| Alerts on SilentPulse itself | `monitoring.prometheusRule.enabled=true` and `monitoring.prometheusRule.labels` matching your Prometheus |
+| Grafana dashboards | `grafana.dashboards.enabled=true` |
+| License | `license.key` |
+| Air-gapped connector hub | `connectorHub.url` |
+| MCP server for AI clients | `mcp.enabled=true`, `mcp.apiKey` (32+ characters) |
+| Data retention | `retentionJob.enabled=true` |
+| SSO (OIDC/SAML) | `existingSecret` with `AUTH_MODE` and the `OIDC_*` / `SAML_*` keys, plus `auth.oidcStateKey` / `auth.samlCookieKey` |
+
+Every value is documented in `deploy/helm/silentpulse/values.yaml`. The
+environment variables behind them, and which services require them, are in the
+[configuration reference](operations/configuration.md).
+
+## Backups
+
+The chart backs up the database every night to a separate volume
+(`backup.*`, on by default) and keeps 14 days. Point `backup.storageClass` at
+storage that does not share a disk with the database, and copy the dumps off
+the cluster. Take a backup before every upgrade; the
+[upgrade guide](operations/upgrade.md) shows how.
 
 ## Upgrading
 
-```bash
-helm repo update
-helm upgrade silentpulse silentpulse/silentpulse \
-  -n silentpulse -f values-override.yaml
-```
+Follow the [upgrade guide](operations/upgrade.md): back up, upgrade with your
+values file, verify the schema version. Going back to an older version means
+restoring the pre-upgrade backup; `helm rollback` alone does not work once the
+database has been migrated.
 
-Database migrations run automatically on API startup — no manual steps needed.
+## Alerts
 
-:::tip
-Always back up your database before upgrading: `kubectl -n silentpulse exec silentpulse-postgres-0 -- pg_dump -U silentpulse silentpulse > backup.sql`
-:::
+With `monitoring.prometheusRule.enabled`, SilentPulse raises alerts when it
+cannot do its own job (a stalled worker or scheduler, failing notifications,
+failing backups). Each links to its [runbook](operations/runbooks.md).
 
 ## Uninstalling
 
@@ -235,15 +177,8 @@ Always back up your database before upgrading: `kubectl -n silentpulse exec sile
 helm uninstall silentpulse -n silentpulse
 ```
 
-This removes all Kubernetes resources but preserves PersistentVolumeClaims (database data). To delete data permanently:
+The database, Redis and backup volumes are kept. To delete all data:
 
 ```bash
-kubectl -n silentpulse delete pvc --all
+kubectl delete namespace silentpulse
 ```
-
-## Next Steps
-
-- [Architecture](/concepts/architecture/) — Understand the system components
-- [Flows](/concepts/flows/) — Create your first monitoring flow
-- [Integrations](/integrations/overview/) — Connect to your security stack
-- [API Reference](/api/overview/) — Integrate with your tools
