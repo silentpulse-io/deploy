@@ -1,79 +1,92 @@
 ---
 title: Quick Start
-description: Get SilentPulse running in 5 minutes with Docker Compose.
+description: Try SilentPulse locally with Docker Compose.
 ---
 
 # Quick Start
 
-Get SilentPulse up and running locally in minutes using Docker Compose.
+Run SilentPulse on your machine with Docker Compose to explore the UI and the
+API.
+
+> **Evaluation only.** The Compose stack runs every service with
+> `SILENTPULSE_ENV=evaluation`: missing security settings are logged as
+> warnings instead of stopping the service, and tenants are not isolated by
+> row-level security. It also has no worker and scheduler orchestration, so
+> pulses are not collected or evaluated. To monitor real feeds, install with
+> Helm on Kubernetes (a local kind or k3d cluster is enough): see the
+> [Installation guide](installation.md).
 
 ## Prerequisites
 
-- Docker 20.10+
-- Docker Compose 2.0+
-- 4GB RAM available
+- Docker 24+ with Docker Compose v2
+- 4 GB of free memory
+- `openssl`
 
-## 1. Clone the Deploy Repository
+## 1. Clone this repository
 
 ```bash
 git clone https://github.com/silentpulse-io/deploy.git
-cd deploy
+cd deploy/deploy/docker-compose
 ```
 
 ## 2. Configure
 
 ```bash
-cp deploy/docker-compose/.env.example deploy/docker-compose/.env
+cp .env.example .env
 ```
 
-Edit `.env` to set at minimum:
-- `JWT_SECRET` — generate with `openssl rand -hex 32`
-- `POSTGRES_PASSWORD` — change from default
-
-## 3. Start the Stack
+Fill in every value marked `REQUIRED` in `.env`. To generate them all at once:
 
 ```bash
-docker compose -f deploy/docker-compose/docker-compose.yml up -d
+sed -i.bak \
+  -e "s/^POSTGRES_PASSWORD=$/POSTGRES_PASSWORD=$(openssl rand -hex 16)/" \
+  -e "s/^REDIS_PASSWORD=$/REDIS_PASSWORD=$(openssl rand -hex 16)/" \
+  -e "s/^JWT_SECRET=$/JWT_SECRET=$(openssl rand -hex 32)/" \
+  -e "s/^ENCRYPTION_KEY=$/ENCRYPTION_KEY=$(openssl rand -hex 32)/" \
+  -e "s/^HKDF_SALT=$/HKDF_SALT=$(openssl rand -hex 16)/" \
+  -e "s/^BOOTSTRAP_ADMIN_PASSWORD=$/BOOTSTRAP_ADMIN_PASSWORD=$(openssl rand -hex 16)/" \
+  .env && rm .env.bak
+grep BOOTSTRAP_ADMIN_PASSWORD .env   # your admin password
 ```
 
-This starts:
-- **PostgreSQL** with Apache AGE (graph database)
-- **Redis** (observation cache)
-- **API Server** (REST API)
-- **CMDB Sync** (asset synchronization)
-- **Health** (health monitoring)
-- **Notifications** (alert dispatcher)
-- **Reporting** (report generation)
-- **Frontend** (React dashboard)
+Keep comments in `.env` on their own lines: Docker Compose treats a trailing
+`# ...` as part of the value.
 
-## 4. Access the Dashboard
-
-Open [http://localhost:3000](http://localhost:3000) in your browser.
-
-Default credentials:
-- Email: `admin@silentpulse.local`
-- Password: `admin123`
-
-> **WARNING:** Change the default admin password immediately after first login.
-
-## 5. Create Your First Flow
-
-1. Navigate to **Flows** → **New Flow**
-2. Add an **Asset Group** node (e.g., "Windows Servers")
-3. Add an **Observation Type** node (e.g., "EDR Telemetry")
-4. Connect them and configure the integration
-5. Save and activate the flow
-
-## Optional: Enable MCP Server
+## 3. Start the stack
 
 ```bash
-docker compose -f deploy/docker-compose/docker-compose.yml --profile mcp up -d
+docker compose up -d
+docker compose ps
 ```
 
-The MCP server will be available at `http://localhost:8090`.
+This starts PostgreSQL with Apache AGE, Redis, the API, CMDB Sync, Health,
+Notifications, Reporting and the frontend, using the images published for this
+release.
 
-## Next Steps
+## 4. Log in
 
-- [Installation Guide](/getting-started/installation/) — Production deployment with Helm
-- [Architecture](/concepts/architecture/) — Understand how SilentPulse works
-- [Integrations](/integrations/overview/) — Connect to your security stack
+Open [http://localhost:3000/ui](http://localhost:3000/ui) and log in as
+`admin@silentpulse.local` with the `BOOTSTRAP_ADMIN_PASSWORD` from `.env`.
+
+There is no default password. If `BOOTSTRAP_ADMIN_PASSWORD` is empty or too
+weak (it needs 12+ characters), no admin account is created; set it and run
+`docker compose up -d api` again.
+
+## Optional profiles
+
+```bash
+docker compose --profile mcp up -d        # MCP server on :8090 (set MCP_API_KEY)
+docker compose --profile retention up -d  # data retention job
+```
+
+## Stop and clean up
+
+```bash
+docker compose down        # keeps the data volumes
+docker compose down -v     # deletes all data
+```
+
+## Next steps
+
+- [Installation](installation.md): production install with Helm
+- [Architecture](Architecture.md): how SilentPulse works
